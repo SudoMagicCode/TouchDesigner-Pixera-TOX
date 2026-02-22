@@ -1,21 +1,27 @@
 import json
+from datetime import datetime
 
 import SudoMagic
+
+OP_SOURCES: list[str] = ['base_workspace']
+EXCLUDE_LIST: list[str] = ['base_template', 'base_icon']
+EXPORT_TAGS = ['export']
 
 
 class ToxExporter:
     def __init__(self, ownerOp: baseCOMP) -> None:
         self.ownerOp = ownerOp
         self.inventory = SudoMagic.entities.githubCollection()
-        self.Release_dir_root: str = "../release/package/"
+        self.Release_dir_root: str = "../artifacts/"
         self.Log_file: str = "log.txt"
         self.save_buffer: COMP = ownerOp.op('base_save_buffer')
+        self.template_tox: COMP = ownerOp.op('base_template')
+        self.Create_pop_dialog: OP = ownerOp.op('iparSettings/popDialog')
 
         print("TOX Exporter Init")
 
     def Build_inventory(self) -> None:
         print(self.inventory.source)
-
         self._build_inventory()
 
     def Build_for_release(self) -> None:
@@ -26,55 +32,58 @@ class ToxExporter:
         # exit project
         project.quit(force=True)
 
+    def _create_new_tox_cb(self, info):
+        button_index = info.get('buttonNum')
+
+        match button_index:
+            case 1:
+
+                current_pane: Pane = ui.panes.current
+                new_tox = self.save_buffer.copy(self.template_tox)
+                user_text = info.get('enteredText')
+                new_tox.par.Compname = user_text
+                new_tox.name = f'base_{tdu.validName(user_text.lower())}'
+                new_tox.par.Tdversion = app.version
+                new_tox.par.Tdbuild = app.build
+                new_tox.par.Lastsaved = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+                current_pane.placeOPs([new_tox])
+            case _:
+                pass
+
+    def Create_new_tox(self) -> None:
+        self.Create_pop_dialog.Open(callback=self._create_new_tox_cb)
+
+    def Handle_shortcut(self, shortcut: str) -> None:
+        match shortcut:
+            case 'ctrl.shift.n':
+                self.Create_new_tox()
+            case _:
+                pass
+
     def _build_inventory(self, log_to_file: bool = False) -> None:
         self.inventory.author = ipar.Settings.Author.eval()
-        self.inventory.source = self.ownerOp.op(
-            "base_prep_and_package").par.Repo.eval()
+        self.inventory.source = 'local_files'
 
         print('-> Starting build process')
 
-        name_to_type_map: dict[str, str] = {
-            'base_templates': 'template',
-            'base_sm_comps': 'tdComp'
-        }
+        for each_source in OP_SOURCES:
+            pixera_toxes: list = op.PROJECT.op(
+                each_source).findChildren(type=baseCOMP, depth=1, tags=EXPORT_TAGS)
 
-        op_sources: list[str] = ['base_comps']
-        source_exclude_list: list[str] = ['base_template', 'base_icon']
-        set_exclude_list: list[str] = ['base_icon',]
-
-        for each_source in op_sources:
-            blocks: list = op.PROJECT.op(
-                each_source).findChildren(type=baseCOMP, depth=1)
-
-            # handle all blocks / folders of examples
-            for each_block in blocks:
-                single_examples: list = each_block.findChildren(
-                    type=COMP, depth=1)
-
+            # handle each example itself
+            for each_tox in pixera_toxes:
                 # skip template and icon ops
-                if each_block.name in source_exclude_list:
+                if each_tox.name in EXCLUDE_LIST:
                     pass
                 else:
-                    print(f'--> {each_block.name}')
-                    path: str = each_block.par.Blockname.eval()
+
+                    print(f'---> saving {each_tox.name}')
+                    self._write_action_to_log(
+                        f'processing | {each_tox.name}')
                     info: dict = self._generate_op_info(
-                        each_block, path)
+                        each_tox, each_tox.name)
                     self.inventory.collection.append(info)
-
-                    # handle each example itself
-                    for each_example in single_examples:
-                        # skip template and icon ops
-                        if each_example.name in source_exclude_list:
-                            pass
-                        else:
-
-                            print(f'---> {each_example.name}')
-                            self._write_action_to_log(
-                                f'processing | {each_example.name}')
-                            path: str = f"{each_block.par.Blockname.eval()}/{each_example.par.Compname.eval()}"
-                            info: dict = self._generate_op_info(
-                                each_example, path)
-                            self.inventory.collection.append(info)
 
         print('-> completing build')
         self.write_inventory_to_file(self.inventory.to_dict())
